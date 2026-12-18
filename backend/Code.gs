@@ -9,7 +9,7 @@
  *   - SHEET_ID        : ID del Google Sheet de base de datos
  *   - DRIVE_FOLDER_ID : ID de la carpeta de Google Drive para tickets
  *   - GEMINI_API_KEY  : Clave de Google AI Studio (opcional si ENABLE_OCR=false)
- *   - GEMINI_MODEL    : Modelo Gemini inicial (ej. gemini-2.5-flash)
+ *   - GEMINI_MODEL    : Modelo Gemini inicial (ej. gemini-3.5-flash-lite)
  *   - ENABLE_OCR      : "true" o "false"
  * ============================================================================
  */
@@ -81,6 +81,7 @@ var OCR_EXCLUDED_TOKENS = [
   'embedding',
   'live',
   'image',
+  'omni',
   'aqa',
   'exp',
   'robotics',
@@ -144,6 +145,36 @@ function testOcr() {
     }
   }
   Logger.log('Modelos Flash disponibles: ' + flashModels.join(', '));
+
+  // Prueba rápida real de generateContent con el modelo actual
+  var currentModel = normalizeModelId_(props.GEMINI_MODEL || 'gemini-3.5-flash-lite');
+  var t0 = Date.now();
+  var probeEndpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' +
+    encodeURIComponent(currentModel) +
+    ':generateContent?key=' + encodeURIComponent(apiKey);
+  var probeBody = {
+    contents: [{ parts: [{ text: 'Responde únicamente con el JSON {"ok":true}' }] }],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: 'application/json'
+    }
+  };
+  if (/^gemini-3/i.test(currentModel)) {
+    probeBody.generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+  } else if (/^gemini-2\.5/i.test(currentModel)) {
+    probeBody.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  var probeRes = UrlFetchApp.fetch(probeEndpoint, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(probeBody),
+    muteHttpExceptions: true
+  });
+  var elapsed = Date.now() - t0;
+  Logger.log('Prueba generateContent (' + currentModel + ') -> HTTP ' +
+    probeRes.getResponseCode() + ' en ' + elapsed + ' ms');
+  Logger.log('Respuesta prueba: ' + probeRes.getContentText().slice(0, 400));
 }
 
 /**
@@ -591,7 +622,7 @@ function ocrScanReceipt_(props, imageBase64, mimeType) {
       };
     }
 
-    var currentModel = normalizeModelId_(props.GEMINI_MODEL || 'gemini-2.5-flash');
+    var currentModel = normalizeModelId_(props.GEMINI_MODEL || 'gemini-3.5-flash-lite');
     var primaryResponse = callGeminiVision_(apiKey, currentModel, cleanBase64, mimeType);
 
     if (primaryResponse.ok) {
@@ -676,8 +707,10 @@ function callGeminiVision_(apiKey, modelId, cleanBase64, mimeType) {
     }
   };
 
-  // En modelos 2.5 Flash, desactivar el razonamiento reduce la latencia de ~20s a ~2s
-  if (/gemini-2\.5/i.test(cleanModel)) {
+  // Minimizar razonamiento en modelos 2.5 y 3.x para evitar latencia alta y bloques thought
+  if (/^gemini-3/i.test(cleanModel)) {
+    generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+  } else if (/^gemini-2\.5/i.test(cleanModel)) {
     generationConfig.thinkingConfig = { thinkingBudget: 0 };
   }
 
@@ -826,10 +859,23 @@ function discoverAndRecoverGeminiModel_(apiKey, failedModelId, cleanBase64, mime
 
   candidates.sort(compareGeminiCandidates_);
 
-  // Limitar a 2 intentos para responder siempre dentro del timeout del navegador
-  var maxAttempts = Math.min(2, candidates.length);
-  for (var j = 0; j < maxAttempts; j++) {
-    var candidateId = candidates[j];
+  // Elegir hasta 2 candidatos rápidos: el mejor lite disponible + gemini-3.5-flash-lite / gemini-flash-lite-latest
+  var toTry = [];
+  if (candidates.indexOf('gemini-3.5-flash-lite') !== -1) {
+    toTry.push('gemini-3.5-flash-lite');
+  }
+  if (candidates.length > 0 && toTry.indexOf(candidates[0]) === -1) {
+    toTry.push(candidates[0]);
+  }
+  if (toTry.length < 2 && candidates.indexOf('gemini-flash-lite-latest') !== -1 && toTry.indexOf('gemini-flash-lite-latest') === -1) {
+    toTry.push('gemini-flash-lite-latest');
+  }
+  if (toTry.length < 2 && candidates.length > 1 && toTry.indexOf(candidates[1]) === -1) {
+    toTry.push(candidates[1]);
+  }
+
+  for (var j = 0; j < toTry.length; j++) {
+    var candidateId = toTry[j];
     var attempt = callGeminiVision_(apiKey, candidateId, cleanBase64, mimeType);
     if (attempt.ok) {
       PropertiesService.getScriptProperties().setProperty('GEMINI_MODEL', candidateId);
@@ -863,18 +909,19 @@ function compareGeminiCandidates_(a, b) {
     return isPreviewA - isPreviewB;
   }
 
+  // Priorizar variantes lite para OCR rápido (<3s) frente a modelos pesados
+  var isLiteA = lowerA.indexOf('lite') !== -1 ? 0 : 1;
+  var isLiteB = lowerB.indexOf('lite') !== -1 ? 0 : 1;
+  if (isLiteA !== isLiteB) {
+    return isLiteA - isLiteB;
+  }
+
   var verA = extractVersionTuple_(lowerA);
   var verB = extractVersionTuple_(lowerB);
   for (var i = 0; i < 3; i++) {
     if (verA[i] !== verB[i]) {
       return verB[i] - verA[i];
     }
-  }
-
-  var isLiteA = lowerA.indexOf('lite') !== -1 ? 1 : 0;
-  var isLiteB = lowerB.indexOf('lite') !== -1 ? 1 : 0;
-  if (isLiteA !== isLiteB) {
-    return isLiteA - isLiteB;
   }
 
   return lowerA < lowerB ? -1 : (lowerA > lowerB ? 1 : 0);
