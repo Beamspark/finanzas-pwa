@@ -1,9 +1,10 @@
 /**
  * Almacén en memoria para el Modo Demo (sin backend ni datos reales).
- * Genera movimientos ficticios realistas relativos a la fecha local actual.
+ * Genera movimientos ficticios realistas relativos a la fecha local actual,
+ * incluyendo múltiples carteras (EUR y COP) y traspasos entre cuentas.
  */
 
-import { getLocalDateString } from './config.js';
+import { DEFAULT_ACCOUNTS, getAccountCurrency, getLocalDateString } from './config.js';
 
 function daysAgo(offsetDays) {
   const d = new Date();
@@ -44,6 +45,19 @@ class DemoStore {
   }
 
   reset() {
+    const demoInitialBalances = {
+      'Principal': 950,
+      'Trade': 1250,
+      'No tocar': 3500,
+      'Efectivo': 85,
+      'Colombia': 1480000
+    };
+
+    this.cuentas = DEFAULT_ACCOUNTS.map((acc) => ({
+      ...acc,
+      saldo_inicial: demoInitialBalances[acc.id] ?? 0
+    }));
+
     this.frecuentes = [
       {
         nombre: 'Café y tostada',
@@ -51,7 +65,8 @@ class DemoStore {
         categoria: 'Comidas/Cenas',
         importe: 4.20,
         metodo_pago: 'Tarjeta',
-        nota: 'Cafetería habitual'
+        nota: 'Cafetería habitual',
+        cuenta: 'Principal'
       },
       {
         nombre: 'Supermercado',
@@ -59,7 +74,8 @@ class DemoStore {
         categoria: 'Alimentación',
         importe: 48.50,
         metodo_pago: 'Tarjeta',
-        nota: 'Compra semanal'
+        nota: 'Compra semanal',
+        cuenta: 'Principal'
       },
       {
         nombre: 'Gasolina',
@@ -67,15 +83,17 @@ class DemoStore {
         categoria: 'Combustible',
         importe: 55.00,
         metodo_pago: 'Tarjeta',
-        nota: 'Estación de servicio'
+        nota: 'Estación de servicio',
+        cuenta: 'Principal'
       },
       {
-        nombre: 'Menú mediodía',
+        nombre: 'Menú efectivo',
         tipo: 'Gasto',
         categoria: 'Comidas/Cenas',
         importe: 13.50,
         metodo_pago: 'Efectivo',
-        nota: 'Menú del día'
+        nota: 'Menú del día',
+        cuenta: 'Efectivo'
       },
       {
         nombre: 'Nómina mensual',
@@ -83,7 +101,8 @@ class DemoStore {
         categoria: 'Trabajo',
         importe: 2150.00,
         metodo_pago: '',
-        nota: 'Nómina'
+        nota: 'Nómina',
+        cuenta: 'Principal'
       }
     ];
 
@@ -97,7 +116,41 @@ class DemoStore {
         metodo_pago: '',
         nota: 'Nómina mensual',
         ticket_url: '',
-        timestamp: `${sameMonthDay(1, 0)}T09:00:00.000Z`
+        timestamp: `${sameMonthDay(1, 0)}T09:00:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: '',
+        moneda: 'EUR',
+        importe_destino: null
+      },
+      {
+        id: 'demo-tr-1',
+        fecha: sameMonthDay(2, 0),
+        tipo: 'Traspaso',
+        categoria: 'Traspaso',
+        importe: 300.00,
+        metodo_pago: '',
+        nota: 'Ahorro mensual a emergencia',
+        ticket_url: '',
+        timestamp: `${sameMonthDay(2, 0)}T10:00:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: 'No tocar',
+        moneda: 'EUR',
+        importe_destino: 300.00
+      },
+      {
+        id: 'demo-tr-2',
+        fecha: daysAgo(1),
+        tipo: 'Traspaso',
+        categoria: 'Traspaso',
+        importe: 60.00,
+        metodo_pago: '',
+        nota: 'Retirada de cajero',
+        ticket_url: '',
+        timestamp: `${daysAgo(1)}T11:15:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: 'Efectivo',
+        moneda: 'EUR',
+        importe_destino: 60.00
       },
       {
         id: 'demo-2',
@@ -108,7 +161,26 @@ class DemoStore {
         metodo_pago: 'Tarjeta',
         nota: 'Mercadona',
         ticket_url: createDemoReceiptSvgUrl('MERCADONA', 42.85),
-        timestamp: `${daysAgo(0)}T12:15:00.000Z`
+        timestamp: `${daysAgo(0)}T12:15:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: '',
+        moneda: 'EUR',
+        importe_destino: null
+      },
+      {
+        id: 'demo-col-1',
+        fecha: daysAgo(1),
+        tipo: 'Gasto',
+        categoria: 'Comidas/Cenas',
+        importe: 38000,
+        metodo_pago: 'Tarjeta',
+        nota: 'Juan Valdez / Café',
+        ticket_url: '',
+        timestamp: `${daysAgo(1)}T16:00:00.000Z`,
+        cuenta: 'Colombia',
+        cuenta_destino: '',
+        moneda: 'COP',
+        importe_destino: null
       },
       {
         id: 'demo-3',
@@ -119,7 +191,11 @@ class DemoStore {
         metodo_pago: 'Tarjeta',
         nota: 'Cena ramen centro',
         ticket_url: '',
-        timestamp: `${daysAgo(1)}T21:30:00.000Z`
+        timestamp: `${daysAgo(1)}T21:30:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: '',
+        moneda: 'EUR',
+        importe_destino: null
       },
       {
         id: 'demo-4',
@@ -130,7 +206,11 @@ class DemoStore {
         metodo_pago: 'Bizum',
         nota: 'Parte de cena compartida',
         ticket_url: '',
-        timestamp: `${daysAgo(2)}T16:40:00.000Z`
+        timestamp: `${daysAgo(2)}T16:40:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: '',
+        moneda: 'EUR',
+        importe_destino: null
       },
       {
         id: 'demo-5',
@@ -141,7 +221,11 @@ class DemoStore {
         metodo_pago: 'Tarjeta',
         nota: 'Repsol',
         ticket_url: createDemoReceiptSvgUrl('REPSOL E.S.', 54.60),
-        timestamp: `${daysAgo(3)}T08:45:00.000Z`
+        timestamp: `${daysAgo(3)}T08:45:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: '',
+        moneda: 'EUR',
+        importe_destino: null
       },
       {
         id: 'demo-6',
@@ -152,7 +236,11 @@ class DemoStore {
         metodo_pago: 'Tarjeta',
         nota: 'Entradas cine',
         ticket_url: '',
-        timestamp: `${daysAgo(4)}T19:10:00.000Z`
+        timestamp: `${daysAgo(4)}T19:10:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: '',
+        moneda: 'EUR',
+        importe_destino: null
       },
       {
         id: 'demo-7',
@@ -163,7 +251,26 @@ class DemoStore {
         metodo_pago: 'Efectivo',
         nota: 'Peluquería',
         ticket_url: '',
-        timestamp: `${daysAgo(6)}T17:20:00.000Z`
+        timestamp: `${daysAgo(6)}T17:20:00.000Z`,
+        cuenta: 'Efectivo',
+        cuenta_destino: '',
+        moneda: 'EUR',
+        importe_destino: null
+      },
+      {
+        id: 'demo-col-2',
+        fecha: daysAgo(7),
+        tipo: 'Gasto',
+        categoria: 'Alimentación',
+        importe: 95400,
+        metodo_pago: 'Tarjeta',
+        nota: 'Supermercado Éxito',
+        ticket_url: '',
+        timestamp: `${daysAgo(7)}T14:20:00.000Z`,
+        cuenta: 'Colombia',
+        cuenta_destino: '',
+        moneda: 'COP',
+        importe_destino: null
       },
       {
         id: 'demo-8',
@@ -174,51 +281,26 @@ class DemoStore {
         metodo_pago: 'Tarjeta',
         nota: 'Zapatillas deportivas',
         ticket_url: '',
-        timestamp: `${daysAgo(8)}T18:05:00.000Z`
+        timestamp: `${daysAgo(8)}T18:05:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: '',
+        moneda: 'EUR',
+        importe_destino: null
       },
       {
-        id: 'demo-9',
-        fecha: daysAgo(10),
-        tipo: 'Gasto',
-        categoria: 'Trabajo',
-        importe: 16.50,
-        metodo_pago: 'Tarjeta',
-        nota: 'Material oficina',
-        ticket_url: '',
-        timestamp: `${daysAgo(10)}T11:30:00.000Z`
-      },
-      {
-        id: 'demo-10',
-        fecha: sameMonthDay(1, 1),
-        tipo: 'Ingreso',
-        categoria: 'Trabajo',
-        importe: 2150.00,
+        id: 'demo-tr-3',
+        fecha: daysAgo(9),
+        tipo: 'Traspaso',
+        categoria: 'Traspaso',
+        importe: 200.00,
         metodo_pago: '',
-        nota: 'Nómina mes anterior',
+        nota: 'Aporte a Trade',
         ticket_url: '',
-        timestamp: `${sameMonthDay(1, 1)}T09:00:00.000Z`
-      },
-      {
-        id: 'demo-11',
-        fecha: sameMonthDay(12, 1),
-        tipo: 'Gasto',
-        categoria: 'Viajes',
-        importe: 138.00,
-        metodo_pago: 'Tarjeta',
-        nota: 'Billete tren fin de semana',
-        ticket_url: '',
-        timestamp: `${sameMonthDay(12, 1)}T10:20:00.000Z`
-      },
-      {
-        id: 'demo-12',
-        fecha: sameMonthDay(18, 1),
-        tipo: 'Gasto',
-        categoria: 'Alimentación',
-        importe: 64.20,
-        metodo_pago: 'Tarjeta',
-        nota: 'Compra semanal',
-        ticket_url: '',
-        timestamp: `${sameMonthDay(18, 1)}T19:00:00.000Z`
+        timestamp: `${daysAgo(9)}T10:30:00.000Z`,
+        cuenta: 'Principal',
+        cuenta_destino: 'Trade',
+        moneda: 'EUR',
+        importe_destino: 200.00
       }
     ];
   }
@@ -235,24 +317,59 @@ class DemoStore {
     return {
       ok: true,
       ocrEnabled: true,
+      cuentas: this.cuentas.map((c) => ({ ...c })),
       movimientos: [...this.movimientos],
       frecuentes: [...this.frecuentes]
+    };
+  }
+
+  async saveAccountsConfig(cuentas) {
+    const incoming = Array.isArray(cuentas) ? cuentas : [];
+    const byId = new Map(incoming.map((c) => [c.id, c]));
+    this.cuentas = this.cuentas
+      .map((acc) => {
+        const next = byId.get(acc.id);
+        if (!next) return acc;
+        return {
+          ...acc,
+          orden: Number.isFinite(Number(next.orden)) ? Number(next.orden) : acc.orden,
+          saldo_inicial: Number.isFinite(Number(next.saldo_inicial))
+            ? Number(next.saldo_inicial)
+            : acc.saldo_inicial
+        };
+      })
+      .sort((a, b) => a.orden - b.orden)
+      .map((acc, idx) => ({ ...acc, orden: idx }));
+
+    return {
+      ok: true,
+      cuentas: this.cuentas.map((c) => ({ ...c }))
     };
   }
 
   async createMovement(movement, ticketAttachment) {
     const id = `demo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const ticketUrl = ticketAttachment?.dataUrl || movement.ticket_url || '';
+    const cuenta = movement.cuenta || 'Principal';
+    const moneda = movement.moneda || getAccountCurrency(cuenta, this.cuentas);
+    const isTransfer = movement.tipo === 'Traspaso';
+
     const created = {
       id,
       fecha: movement.fecha,
       tipo: movement.tipo,
-      categoria: movement.categoria,
+      categoria: isTransfer ? 'Traspaso' : movement.categoria,
       importe: Number(movement.importe),
-      metodo_pago: movement.metodo_pago || '',
+      metodo_pago: isTransfer ? '' : (movement.metodo_pago || ''),
       nota: movement.nota || '',
       ticket_url: ticketUrl,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
+      cuenta,
+      cuenta_destino: isTransfer ? (movement.cuenta_destino || '') : '',
+      moneda,
+      importe_destino: isTransfer
+        ? Number(movement.importe_destino ?? movement.importe)
+        : null
     };
     this.movimientos.unshift(created);
     this.sortMovements();
@@ -272,15 +389,25 @@ class DemoStore {
       ticketUrl = ticketAttachment.dataUrl;
     }
 
+    const cuenta = movement.cuenta || existing.cuenta || 'Principal';
+    const moneda = movement.moneda || getAccountCurrency(cuenta, this.cuentas);
+    const isTransfer = movement.tipo === 'Traspaso';
+
     const updated = {
       ...existing,
       fecha: movement.fecha,
       tipo: movement.tipo,
-      categoria: movement.categoria,
+      categoria: isTransfer ? 'Traspaso' : movement.categoria,
       importe: Number(movement.importe),
-      metodo_pago: movement.metodo_pago || '',
+      metodo_pago: isTransfer ? '' : (movement.metodo_pago || ''),
       nota: movement.nota || '',
-      ticket_url: ticketUrl
+      ticket_url: ticketUrl,
+      cuenta,
+      cuenta_destino: isTransfer ? (movement.cuenta_destino || '') : '',
+      moneda,
+      importe_destino: isTransfer
+        ? Number(movement.importe_destino ?? movement.importe)
+        : null
     };
     this.movimientos[idx] = updated;
     this.sortMovements();
@@ -300,7 +427,8 @@ class DemoStore {
       data: {
         importe: 23.45,
         comercio: 'Supermercado Demo',
-        categoria: 'Alimentación'
+        categoria: 'Alimentación',
+        moneda: 'EUR'
       }
     };
   }

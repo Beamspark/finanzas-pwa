@@ -11,22 +11,12 @@
  *   - GEMINI_API_KEY  : Clave de Google AI Studio (opcional si ENABLE_OCR=false)
  *   - GEMINI_MODEL    : Modelo Gemini inicial (ej. gemini-2.5-flash)
  *   - ENABLE_OCR      : "true" o "false"
- *
- * GESTIÓN DE PERMISOS DE TICKETS EN GOOGLE DRIVE:
- *   Cada foto subida mediante `DriveApp.getFolderById(folderId).createFile(blob)`
- *   hereda automáticamente los permisos de la carpeta contenedora.
- *   - Recomendado (máxima privacidad): Mantener la carpeta como "Restringida"
- *     (solo tú). Al abrir el enlace desde Safari en tu iPhone con tu misma
- *     cuenta de Google iniciada, el ticket se abrirá directamente.
- *   - Si usas una cuenta de Google distinta en Safari del iPhone: comparte
- *     esa carpeta específica (con permiso de Lector) únicamente con esa cuenta.
- *   - Evita configurar la carpeta como "Cualquier persona con el enlace" salvo
- *     que asumas expresamente que cualquiera con la URL del archivo podría verlo.
  * ============================================================================
  */
 
 var SHEET_MOVIMIENTOS = 'Movimientos';
 var SHEET_FRECUENTES = 'Frecuentes';
+var SHEET_CUENTAS = 'Cuentas';
 
 var HEADERS_MOVIMIENTOS = [
   'id',
@@ -37,7 +27,11 @@ var HEADERS_MOVIMIENTOS = [
   'metodo_pago',
   'nota',
   'ticket_url',
-  'timestamp'
+  'timestamp',
+  'cuenta',
+  'cuenta_destino',
+  'moneda',
+  'importe_destino'
 ];
 
 var HEADERS_FRECUENTES = [
@@ -46,7 +40,24 @@ var HEADERS_FRECUENTES = [
   'categoria',
   'importe',
   'metodo_pago',
-  'nota'
+  'nota',
+  'cuenta'
+];
+
+var HEADERS_CUENTAS = [
+  'id',
+  'nombre',
+  'moneda',
+  'saldo_inicial',
+  'orden'
+];
+
+var DEFAULT_ACCOUNTS = [
+  { id: 'Principal', nombre: 'Principal', moneda: 'EUR', saldo_inicial: 0, orden: 0 },
+  { id: 'Trade', nombre: 'Trade', moneda: 'EUR', saldo_inicial: 0, orden: 1 },
+  { id: 'No tocar', nombre: 'No tocar', moneda: 'EUR', saldo_inicial: 0, orden: 2 },
+  { id: 'Efectivo', nombre: 'Efectivo', moneda: 'EUR', saldo_inicial: 0, orden: 3 },
+  { id: 'Colombia', nombre: 'Colombia', moneda: 'COP', saldo_inicial: 0, orden: 4 }
 ];
 
 var EXPENSE_CATEGORIES = [
@@ -77,8 +88,8 @@ var OCR_EXCLUDED_TOKENS = [
 ];
 
 /**
- * Inicializa las pestañas y cabeceras del Google Sheet si no existen.
- * Ejecutar manualmente una vez desde el editor de Apps Script.
+ * Inicializa o migra las pestañas y cabeceras del Google Sheet.
+ * Puede ejecutarse manualmente una vez desde el editor de Apps Script.
  */
 function setupSheet() {
   var props = getConfigProperties_();
@@ -87,13 +98,52 @@ function setupSheet() {
   ensureSheetWithHeaders_(ss, SHEET_MOVIMIENTOS, HEADERS_MOVIMIENTOS, function (sheet) {
     sheet.getRange('B:B').setNumberFormat('@');
     sheet.getRange('E:E').setNumberFormat('#,##0.00');
+    sheet.getRange('M:M').setNumberFormat('#,##0.00');
   });
 
   ensureSheetWithHeaders_(ss, SHEET_FRECUENTES, HEADERS_FRECUENTES, function (sheet) {
     sheet.getRange('D:D').setNumberFormat('#,##0.00');
   });
 
+  ensureCuentasSheet_(ss);
+
   Logger.log('setupSheet completado correctamente en: ' + ss.getName());
+}
+
+/**
+ * Función de diagnóstico manual para comprobar el módulo OCR desde Apps Script.
+ * Ejecútala desde el editor y revisa el Registro de ejecución.
+ */
+function testOcr() {
+  var props = getConfigProperties_();
+  Logger.log('ENABLE_OCR: ' + props.ENABLE_OCR);
+  Logger.log('GEMINI_MODEL: ' + (props.GEMINI_MODEL || 'gemini-2.5-flash'));
+  Logger.log('GEMINI_API_KEY presente: ' + Boolean(props.GEMINI_API_KEY));
+
+  var apiKey = String(props.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    Logger.log('ERROR: Falta GEMINI_API_KEY en Script Properties.');
+    return;
+  }
+
+  var modelsEndpoint = 'https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(apiKey);
+  var res = UrlFetchApp.fetch(modelsEndpoint, { method: 'get', muteHttpExceptions: true });
+  Logger.log('GET /models status: ' + res.getResponseCode());
+  if (res.getResponseCode() !== 200) {
+    Logger.log('Detalle error: ' + res.getContentText());
+    return;
+  }
+
+  var parsed = safeJsonParse_(res.getContentText());
+  var rawModels = parsed && Array.isArray(parsed.models) ? parsed.models : [];
+  var flashModels = [];
+  for (var i = 0; i < rawModels.length; i++) {
+    var id = normalizeModelId_(rawModels[i].name || '');
+    if (id.toLowerCase().indexOf('flash') !== -1) {
+      flashModels.push(id);
+    }
+  }
+  Logger.log('Modelos Flash disponibles: ' + flashModels.join(', '));
 }
 
 /**
@@ -147,6 +197,9 @@ function doPost(e) {
       case 'deleteMovement':
         return handleDeleteMovement_(props, payload);
 
+      case 'saveAccountsConfig':
+        return handleSaveAccountsConfig_(props, payload);
+
       case 'scanReceipt':
         return handleScanReceipt_(props, payload);
 
@@ -176,18 +229,85 @@ function handleGetInitialData_(props) {
   var freqSheet = ss.getSheetByName(SHEET_FRECUENTES);
 
   if (!movSheet || !freqSheet) {
-    throw new Error('Faltan pestañas en el Sheet. Ejecuta setupSheet() en Apps Script.');
+    setupSheet();
+    movSheet = ss.getSheetByName(SHEET_MOVIMIENTOS);
+    freqSheet = ss.getSheetByName(SHEET_FRECUENTES);
+  } else {
+    // Migra cabeceras nuevas en Sheets ya desplegados sin perder datos
+    ensureExtendedHeaders_(movSheet, HEADERS_MOVIMIENTOS);
+    ensureExtendedHeaders_(freqSheet, HEADERS_FRECUENTES);
   }
 
-  var movimientos = readMovimientos_(movSheet);
-  var frecuentes = readFrecuentes_(freqSheet);
+  var cuentasSheet = ensureCuentasSheet_(ss);
+  var cuentas = readCuentas_(cuentasSheet);
+  var movimientos = readMovimientos_(movSheet, cuentas);
+  var frecuentes = readFrecuentes_(freqSheet, cuentas);
 
   return jsonResponse_({
     ok: true,
     ocrEnabled: isOcrEnabled_(props),
+    cuentas: cuentas,
     movimientos: movimientos,
     frecuentes: frecuentes
   });
+}
+
+function handleSaveAccountsConfig_(props, payload) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    throw new Error('El servidor está ocupado. Inténtalo de nuevo en unos segundos.');
+  }
+
+  try {
+    var ss = getSpreadsheet_(props);
+    var sheet = ensureCuentasSheet_(ss);
+    var current = readCuentas_(sheet);
+    var inputList = Array.isArray(payload.cuentas) ? payload.cuentas : [];
+
+    var byId = {};
+    for (var i = 0; i < inputList.length; i++) {
+      var item = inputList[i];
+      if (!item || !item.id) continue;
+      byId[String(item.id).trim()] = item;
+    }
+
+    var updated = [];
+    for (var j = 0; j < current.length; j++) {
+      var acc = current[j];
+      var incoming = byId[acc.id];
+      var orden = incoming && isFinite(Number(incoming.orden))
+        ? Math.max(0, Math.round(Number(incoming.orden)))
+        : acc.orden;
+      var saldoInicial = incoming && incoming.saldo_inicial !== undefined
+        ? roundTwo_(parseNumericValue_(incoming.saldo_inicial))
+        : acc.saldo_inicial;
+
+      updated.push({
+        id: acc.id,
+        nombre: acc.nombre,
+        moneda: acc.moneda,
+        saldo_inicial: saldoInicial,
+        orden: orden
+      });
+    }
+
+    updated.sort(function (a, b) {
+      return a.orden - b.orden;
+    });
+
+    for (var k = 0; k < updated.length; k++) {
+      updated[k].orden = k;
+    }
+
+    writeCuentas_(sheet, updated);
+
+    return jsonResponse_({
+      ok: true,
+      cuentas: updated
+    });
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function handleCreateMovement_(props, payload) {
@@ -200,10 +320,15 @@ function handleCreateMovement_(props, payload) {
     var ss = getSpreadsheet_(props);
     var sheet = ss.getSheetByName(SHEET_MOVIMIENTOS);
     if (!sheet) {
-      throw new Error('La pestaña Movimientos no existe. Ejecuta setupSheet().');
+      setupSheet();
+      sheet = ss.getSheetByName(SHEET_MOVIMIENTOS);
+    } else {
+      ensureExtendedHeaders_(sheet, HEADERS_MOVIMIENTOS);
     }
 
-    var normalized = validateMovementInput_(payload.movement || payload);
+    var cuentasSheet = ensureCuentasSheet_(ss);
+    var cuentas = readCuentas_(cuentasSheet);
+    var normalized = validateMovementInput_(payload.movement || payload, cuentas);
     var ticketUrl = '';
 
     if (payload.ticketImageBase64) {
@@ -230,13 +355,20 @@ function handleCreateMovement_(props, payload) {
       normalized.metodo_pago,
       normalized.nota,
       ticketUrl,
-      timestamp
+      timestamp,
+      normalized.cuenta,
+      normalized.cuenta_destino,
+      normalized.moneda,
+      normalized.importe_destino === null ? '' : normalized.importe_destino
     ];
 
     sheet.appendRow(row);
     var lastRow = sheet.getLastRow();
     sheet.getRange(lastRow, 2).setNumberFormat('@').setValue(normalized.fecha);
     sheet.getRange(lastRow, 5).setNumberFormat('#,##0.00').setValue(normalized.importe);
+    if (normalized.importe_destino !== null) {
+      sheet.getRange(lastRow, 13).setNumberFormat('#,##0.00').setValue(normalized.importe_destino);
+    }
 
     return jsonResponse_({
       ok: true,
@@ -249,7 +381,11 @@ function handleCreateMovement_(props, payload) {
         metodo_pago: normalized.metodo_pago,
         nota: normalized.nota,
         ticket_url: ticketUrl,
-        timestamp: timestamp
+        timestamp: timestamp,
+        cuenta: normalized.cuenta,
+        cuenta_destino: normalized.cuenta_destino,
+        moneda: normalized.moneda,
+        importe_destino: normalized.importe_destino
       }
     });
   } finally {
@@ -275,6 +411,7 @@ function handleUpdateMovement_(props, payload) {
     if (!sheet) {
       throw new Error('La pestaña Movimientos no existe.');
     }
+    ensureExtendedHeaders_(sheet, HEADERS_MOVIMIENTOS);
 
     var rowIndex = findRowIndexById_(sheet, targetId);
     if (rowIndex === -1) {
@@ -286,7 +423,8 @@ function handleUpdateMovement_(props, payload) {
     }
 
     var existingRow = sheet.getRange(rowIndex, 1, 1, HEADERS_MOVIMIENTOS.length).getValues()[0];
-    var normalized = validateMovementInput_(input);
+    var cuentas = readCuentas_(ensureCuentasSheet_(ss));
+    var normalized = validateMovementInput_(input, cuentas);
 
     var ticketUrl = String(existingRow[7] || '').trim();
     if (payload.removeTicket === true) {
@@ -314,10 +452,17 @@ function handleUpdateMovement_(props, payload) {
       normalized.metodo_pago,
       normalized.nota,
       ticketUrl,
-      existingTimestamp
+      existingTimestamp,
+      normalized.cuenta,
+      normalized.cuenta_destino,
+      normalized.moneda,
+      normalized.importe_destino === null ? '' : normalized.importe_destino
     ]]);
     sheet.getRange(rowIndex, 2).setNumberFormat('@').setValue(normalized.fecha);
     sheet.getRange(rowIndex, 5).setNumberFormat('#,##0.00').setValue(normalized.importe);
+    if (normalized.importe_destino !== null) {
+      sheet.getRange(rowIndex, 13).setNumberFormat('#,##0.00').setValue(normalized.importe_destino);
+    }
 
     return jsonResponse_({
       ok: true,
@@ -330,7 +475,11 @@ function handleUpdateMovement_(props, payload) {
         metodo_pago: normalized.metodo_pago,
         nota: normalized.nota,
         ticket_url: ticketUrl,
-        timestamp: existingTimestamp
+        timestamp: existingTimestamp,
+        cuenta: normalized.cuenta,
+        cuenta_destino: normalized.cuenta_destino,
+        moneda: normalized.moneda,
+        importe_destino: normalized.importe_destino
       }
     });
   } finally {
@@ -420,7 +569,7 @@ function ocrScanReceipt_(props, imageBase64, mimeType) {
       return {
         ok: false,
         code: 'OCR_DISABLED',
-        warning: 'El escaneo con IA está desactivado en la configuración del servidor. Puedes introducir los datos manualmente.'
+        warning: 'El escaneo con IA está desactivado en Script Properties (ENABLE_OCR=false). Puedes introducir los datos manualmente.'
       };
     }
 
@@ -454,8 +603,12 @@ function ocrScanReceipt_(props, imageBase64, mimeType) {
       };
     }
 
-    // Autodescubrimiento reactivo ÚNICAMENTE si el modelo responde 404 o 429
-    if (primaryResponse.statusCode === 404 || primaryResponse.statusCode === 429) {
+    // Autodescubrimiento reactivo ante modelo no disponible (404), cuota (429) o sobrecarga (503)
+    if (
+      primaryResponse.statusCode === 404 ||
+      primaryResponse.statusCode === 429 ||
+      primaryResponse.statusCode === 503
+    ) {
       var recovery = discoverAndRecoverGeminiModel_(apiKey, currentModel, cleanBase64, mimeType);
       if (recovery.ok) {
         return {
@@ -467,22 +620,26 @@ function ocrScanReceipt_(props, imageBase64, mimeType) {
       }
     }
 
+    var reasonDetail = primaryResponse.reason || 'sin respuesta válida';
     return {
       ok: false,
       code: 'OCR_FAILED',
-      warning: 'No se pudo leer el ticket automáticamente (' + (primaryResponse.reason || 'sin respuesta válida') + '). La foto sigue adjunta para completar los campos manualmente.'
+      statusCode: primaryResponse.statusCode || 0,
+      warning: 'No se pudo leer el ticket automáticamente (' + reasonDetail + '). La foto sigue adjunta para completar los campos manualmente.'
     };
   } catch (err) {
     return {
       ok: false,
       code: 'OCR_EXCEPTION',
-      warning: 'El análisis de ticket falló temporalmente. La foto sigue adjunta; completa el importe manualmente.'
+      warning: 'Error en OCR (' + (err && err.message ? err.message : 'excepción') + '). La foto sigue adjunta para completar manualmente.'
     };
   }
 }
 
 /**
- * Llamada directa a Gemini generateContent (0 latencia extra en flujo normal).
+ * Llamada directa a Gemini generateContent.
+ * Desactiva thinking en modelos 2.5 para evitar latencia de 15-25s y respuestas mezcladas,
+ * y reintenta sin responseSchema/thinkingConfig si el modelo devuelve HTTP 400.
  */
 function callGeminiVision_(apiKey, modelId, cleanBase64, mimeType) {
   var cleanModel = normalizeModelId_(modelId);
@@ -491,42 +648,69 @@ function callGeminiVision_(apiKey, modelId, cleanBase64, mimeType) {
     ':generateContent?key=' + encodeURIComponent(apiKey);
 
   var prompt = [
-    'Analiza este ticket o recibo de compra y devuelve únicamente un JSON válido con las claves:',
-    '- "importe": número decimal positivo correspondiente al total pagado (sin símbolo de moneda).',
+    'Analiza la imagen de este ticket o recibo de compra y devuelve ÚNICAMENTE un objeto JSON válido con estas claves:',
+    '- "importe": número positivo con el total pagado (sin símbolos ni separadores de miles; usa punto solo para decimales, ej. 14.50 o 45000).',
     '- "comercio": nombre corto y limpio del establecimiento o concepto (máximo 40 caracteres).',
-    '- "categoria": elige obligatoriamente UNA de estas categorías exactas: ' + EXPENSE_CATEGORIES.join(', ') + '. Si dudas, usa "Otros".'
+    '- "categoria": elige obligatoriamente UNA de estas categorías exactas: ' + EXPENSE_CATEGORIES.join(', ') + '. Si dudas, usa "Otros".',
+    '- "moneda": "COP" si es un ticket colombiano en pesos ($) o "EUR" si es en euros (€). Si dudas, usa "EUR".'
   ].join('\n');
 
+  var generationConfig = {
+    temperature: 0.1,
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: 'OBJECT',
+      properties: {
+        importe: { type: 'NUMBER' },
+        comercio: { type: 'STRING' },
+        categoria: {
+          type: 'STRING',
+          enum: EXPENSE_CATEGORIES
+        },
+        moneda: {
+          type: 'STRING',
+          enum: ['EUR', 'COP']
+        }
+      },
+      required: ['importe', 'comercio', 'categoria']
+    }
+  };
+
+  // En modelos 2.5 Flash, desactivar el razonamiento reduce la latencia de ~20s a ~2s
+  if (/gemini-2\.5/i.test(cleanModel)) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  var attempt = executeGeminiRequest_(endpoint, prompt, cleanBase64, mimeType, generationConfig);
+
+  // Si un modelo concreto rechaza thinkingConfig o responseSchema con 400, reintentar con JSON simple
+  if (!attempt.ok && attempt.statusCode === 400 && !isInvalidKeyError_(attempt.rawError)) {
+    var fallbackConfig = {
+      temperature: 0.1,
+      responseMimeType: 'application/json'
+    };
+    attempt = executeGeminiRequest_(endpoint, prompt, cleanBase64, mimeType, fallbackConfig);
+  }
+
+  return attempt;
+}
+
+function executeGeminiRequest_(endpoint, prompt, cleanBase64, mimeType, generationConfig) {
   var body = {
     contents: [
       {
         parts: [
           { text: prompt },
           {
-            inline_data: {
-              mime_type: mimeType || 'image/jpeg',
+            inlineData: {
+              mimeType: mimeType || 'image/jpeg',
               data: cleanBase64
             }
           }
         ]
       }
     ],
-    generationConfig: {
-      temperature: 0.1,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: 'OBJECT',
-        properties: {
-          importe: { type: 'NUMBER' },
-          comercio: { type: 'STRING' },
-          categoria: {
-            type: 'STRING',
-            enum: EXPENSE_CATEGORIES
-          }
-        },
-        required: ['importe', 'comercio', 'categoria']
-      }
-    }
+    generationConfig: generationConfig
   };
 
   var res = UrlFetchApp.fetch(endpoint, {
@@ -540,19 +724,24 @@ function callGeminiVision_(apiKey, modelId, cleanBase64, mimeType) {
   var text = res.getContentText();
 
   if (statusCode < 200 || statusCode >= 300) {
+    var apiErrMsg = extractGeminiErrorMessage_(text);
     return {
       ok: false,
       statusCode: statusCode,
-      reason: 'HTTP ' + statusCode
+      rawError: apiErrMsg,
+      reason: apiErrMsg ? ('HTTP ' + statusCode + ': ' + apiErrMsg) : ('HTTP ' + statusCode)
     };
   }
 
   var parsedBody = safeJsonParse_(text);
   if (!parsedBody || !parsedBody.candidates || !parsedBody.candidates.length) {
+    var blockReason = parsedBody && parsedBody.promptFeedback && parsedBody.promptFeedback.blockReason
+      ? String(parsedBody.promptFeedback.blockReason)
+      : '';
     return {
       ok: false,
       statusCode: statusCode,
-      reason: 'Respuesta vacía de Gemini'
+      reason: blockReason ? ('Bloqueado: ' + blockReason) : 'Respuesta vacía de Gemini'
     };
   }
 
@@ -560,7 +749,8 @@ function callGeminiVision_(apiKey, modelId, cleanBase64, mimeType) {
   var parts = candidate && candidate.content && candidate.content.parts ? candidate.content.parts : [];
   var rawText = '';
   for (var i = 0; i < parts.length; i++) {
-    if (parts[i].text) {
+    // Ignorar bloques internos de razonamiento (thought: true) para no corromper el JSON
+    if (parts[i].text && !parts[i].thought) {
       rawText += parts[i].text;
     }
   }
@@ -570,7 +760,7 @@ function callGeminiVision_(apiKey, modelId, cleanBase64, mimeType) {
     return {
       ok: false,
       statusCode: statusCode,
-      reason: 'JSON OCR inválido'
+      reason: 'No se pudo extraer el importe del ticket'
     };
   }
 
@@ -579,6 +769,17 @@ function callGeminiVision_(apiKey, modelId, cleanBase64, mimeType) {
     statusCode: statusCode,
     data: validated
   };
+}
+
+function extractGeminiErrorMessage_(rawText) {
+  var parsed = safeJsonParse_(rawText);
+  var msg = parsed && parsed.error && parsed.error.message ? String(parsed.error.message) : '';
+  return msg.replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
+}
+
+function isInvalidKeyError_(errMsg) {
+  var lower = String(errMsg || '').toLowerCase();
+  return lower.indexOf('api key') !== -1 || lower.indexOf('api_key') !== -1;
 }
 
 /**
@@ -625,12 +826,12 @@ function discoverAndRecoverGeminiModel_(apiKey, failedModelId, cleanBase64, mime
 
   candidates.sort(compareGeminiCandidates_);
 
-  var maxAttempts = Math.min(3, candidates.length);
+  // Limitar a 2 intentos para responder siempre dentro del timeout del navegador
+  var maxAttempts = Math.min(2, candidates.length);
   for (var j = 0; j < maxAttempts; j++) {
     var candidateId = candidates[j];
     var attempt = callGeminiVision_(apiKey, candidateId, cleanBase64, mimeType);
     if (attempt.ok) {
-      // Auto-reparación: guarda el modelo operativo para futuras llamadas sin latencia extra
       PropertiesService.getScriptProperties().setProperty('GEMINI_MODEL', candidateId);
       return {
         ok: true,
@@ -659,18 +860,17 @@ function compareGeminiCandidates_(a, b) {
   var isPreviewA = lowerA.indexOf('preview') !== -1 ? 1 : 0;
   var isPreviewB = lowerB.indexOf('preview') !== -1 ? 1 : 0;
   if (isPreviewA !== isPreviewB) {
-    return isPreviewA - isPreviewB; // Estables primero
+    return isPreviewA - isPreviewB;
   }
 
   var verA = extractVersionTuple_(lowerA);
   var verB = extractVersionTuple_(lowerB);
   for (var i = 0; i < 3; i++) {
     if (verA[i] !== verB[i]) {
-      return verB[i] - verA[i]; // Mayor versión primero
+      return verB[i] - verA[i];
     }
   }
 
-  // A igualdad de versión, priorizar variantes estándar frente a lite
   var isLiteA = lowerA.indexOf('lite') !== -1 ? 1 : 0;
   var isLiteB = lowerB.indexOf('lite') !== -1 ? 1 : 0;
   if (isLiteA !== isLiteB) {
@@ -705,10 +905,19 @@ function validateAndNormalizeOcrResult_(rawText) {
 
   var parsed = safeJsonParse_(cleaned);
   if (!parsed || typeof parsed !== 'object') {
+    var firstBrace = cleaned.indexOf('{');
+    var lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      parsed = safeJsonParse_(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
     return null;
   }
 
-  var amount = parsePositiveAmount_(parsed.importe);
+  var moneda = String(parsed.moneda || '').trim().toUpperCase() === 'COP' ? 'COP' : 'EUR';
+  var amount = parsePositiveAmountForCurrency_(parsed.importe, moneda);
   if (amount === null) {
     return null;
   }
@@ -723,12 +932,13 @@ function validateAndNormalizeOcrResult_(rawText) {
   return {
     importe: amount,
     comercio: comercio,
-    categoria: categoria
+    categoria: categoria,
+    moneda: moneda
   };
 }
 
 /* ============================================================================
- * UTILIDADES Y VALIDACIONES
+ * UTILIDADES DE SHEETS, CUENTAS Y VALIDACIONES
  * ============================================================================ */
 
 function getConfigProperties_() {
@@ -779,16 +989,131 @@ function ensureSheetWithHeaders_(ss, sheetName, headers, formatterFn) {
     if (typeof formatterFn === 'function') {
       formatterFn(sheet);
     }
+  } else {
+    ensureExtendedHeaders_(sheet, headers);
   }
+  return sheet;
 }
 
-function readMovimientos_(sheet) {
+function ensureExtendedHeaders_(sheet, headers) {
+  var lastCol = sheet.getLastColumn();
+  if (lastCol >= headers.length) {
+    return;
+  }
+  var missingCount = headers.length - lastCol;
+  var missingHeaders = headers.slice(lastCol);
+  var range = sheet.getRange(1, lastCol + 1, 1, missingCount);
+  range.setValues([missingHeaders]);
+  range.setFontWeight('bold');
+  range.setBackground('#F1F5F9');
+  range.setFontColor('#0F172A');
+}
+
+function ensureCuentasSheet_(ss) {
+  var sheet = ensureSheetWithHeaders_(ss, SHEET_CUENTAS, HEADERS_CUENTAS, function (s) {
+    s.getRange('D:D').setNumberFormat('#,##0.00');
+  });
+
+  if (sheet.getLastRow() <= 1) {
+    writeCuentas_(sheet, DEFAULT_ACCOUNTS);
+    return sheet;
+  }
+
+  // Asegura que todas las carteras por defecto existan
+  var existing = readCuentasRaw_(sheet);
+  var byId = {};
+  for (var i = 0; i < existing.length; i++) {
+    byId[existing[i].id] = true;
+  }
+
+  var changed = false;
+  for (var j = 0; j < DEFAULT_ACCOUNTS.length; j++) {
+    var def = DEFAULT_ACCOUNTS[j];
+    if (!byId[def.id]) {
+      existing.push({
+        id: def.id,
+        nombre: def.nombre,
+        moneda: def.moneda,
+        saldo_inicial: def.saldo_inicial,
+        orden: existing.length
+      });
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeCuentas_(sheet, existing);
+  }
+  return sheet;
+}
+
+function readCuentasRaw_(sheet) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    return [];
+  }
+  var values = sheet.getRange(2, 1, lastRow - 1, HEADERS_CUENTAS.length).getValues();
+  var list = [];
+  for (var i = 0; i < values.length; i++) {
+    var row = values[i];
+    var id = String(row[0] || '').trim();
+    if (!id) continue;
+    var nombre = String(row[1] || id).trim();
+    var moneda = String(row[2] || '').trim().toUpperCase() === 'COP' || id.toLowerCase() === 'colombia'
+      ? 'COP'
+      : 'EUR';
+    var saldoInicial = roundTwo_(parseNumericValue_(row[3]));
+    var orden = isFinite(Number(row[4])) && row[4] !== '' ? Math.round(Number(row[4])) : i;
+    list.push({
+      id: id,
+      nombre: nombre,
+      moneda: moneda,
+      saldo_inicial: saldoInicial,
+      orden: orden
+    });
+  }
+  return list;
+}
+
+function readCuentas_(sheet) {
+  var list = readCuentasRaw_(sheet);
+  if (!list.length) {
+    return DEFAULT_ACCOUNTS.slice();
+  }
+  list.sort(function (a, b) {
+    return a.orden - b.orden;
+  });
+  return list;
+}
+
+function writeCuentas_(sheet, cuentas) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, HEADERS_CUENTAS.length).clearContent();
+  }
+  if (!cuentas.length) return;
+  var rows = [];
+  for (var i = 0; i < cuentas.length; i++) {
+    var c = cuentas[i];
+    rows.push([
+      c.id,
+      c.nombre,
+      c.moneda,
+      roundTwo_(parseNumericValue_(c.saldo_inicial)),
+      i
+    ]);
+  }
+  sheet.getRange(2, 1, rows.length, HEADERS_CUENTAS.length).setValues(rows);
+  sheet.getRange(2, 4, rows.length, 1).setNumberFormat('#,##0.00');
+}
+
+function readMovimientos_(sheet, cuentas) {
   var lastRow = sheet.getLastRow();
   if (lastRow <= 1) {
     return [];
   }
 
-  var values = sheet.getRange(2, 1, lastRow - 1, HEADERS_MOVIMIENTOS.length).getValues();
+  var numCols = Math.min(HEADERS_MOVIMIENTOS.length, Math.max(9, sheet.getLastColumn()));
+  var values = sheet.getRange(2, 1, lastRow - 1, numCols).getValues();
   var list = [];
 
   for (var i = 0; i < values.length; i++) {
@@ -798,16 +1123,33 @@ function readMovimientos_(sheet) {
       continue;
     }
 
+    var tipo = normalizeType_(row[2]);
+    var cuenta = normalizeAccountId_(row[9], cuentas) || 'Principal';
+    var cuentaDestino = tipo === 'Traspaso' ? normalizeAccountId_(row[10], cuentas) : '';
+    var moneda = String(row[11] || '').trim().toUpperCase();
+    if (moneda !== 'EUR' && moneda !== 'COP') {
+      moneda = getAccountCurrency_(cuenta, cuentas);
+    }
+
+    var rawDestAmount = numCols >= 13 ? row[12] : '';
+    var importeDestino = (tipo === 'Traspaso' && rawDestAmount !== '' && rawDestAmount !== null)
+      ? roundTwo_(parseNumericValue_(rawDestAmount))
+      : null;
+
     list.push({
       id: id,
       fecha: formatSheetDate_(row[1]),
-      tipo: String(row[2] || 'Gasto').trim(),
-      categoria: String(row[3] || 'Otros').trim(),
+      tipo: tipo,
+      categoria: String(row[3] || (tipo === 'Traspaso' ? 'Traspaso' : 'Otros')).trim(),
       importe: roundTwo_(parseNumericValue_(row[4])),
       metodo_pago: String(row[5] || '').trim(),
       nota: String(row[6] || '').trim(),
       ticket_url: String(row[7] || '').trim(),
-      timestamp: formatSheetTimestamp_(row[8])
+      timestamp: formatSheetTimestamp_(row[8]),
+      cuenta: cuenta,
+      cuenta_destino: cuentaDestino,
+      moneda: moneda,
+      importe_destino: importeDestino
     });
   }
 
@@ -821,13 +1163,14 @@ function readMovimientos_(sheet) {
   return list;
 }
 
-function readFrecuentes_(sheet) {
+function readFrecuentes_(sheet, cuentas) {
   var lastRow = sheet.getLastRow();
   if (lastRow <= 1) {
     return [];
   }
 
-  var values = sheet.getRange(2, 1, lastRow - 1, HEADERS_FRECUENTES.length).getValues();
+  var numCols = Math.min(HEADERS_FRECUENTES.length, Math.max(6, sheet.getLastColumn()));
+  var values = sheet.getRange(2, 1, lastRow - 1, numCols).getValues();
   var list = [];
 
   for (var i = 0; i < values.length; i++) {
@@ -839,16 +1182,18 @@ function readFrecuentes_(sheet) {
 
     var tipo = normalizeType_(row[1]);
     var rawAmount = parseNumericValue_(row[3]);
+    var cuenta = numCols >= 7 ? normalizeAccountId_(row[6], cuentas) : 'Principal';
 
     list.push({
       nombre: nombre,
       tipo: tipo,
       categoria: tipo === 'Ingreso'
         ? normalizeIncomeCategory_(row[2])
-        : normalizeExpenseCategory_(row[2]),
+        : (tipo === 'Traspaso' ? 'Traspaso' : normalizeExpenseCategory_(row[2])),
       importe: rawAmount > 0 ? roundTwo_(rawAmount) : null,
       metodo_pago: normalizePaymentMethod_(row[4]),
-      nota: String(row[5] || '').trim()
+      nota: String(row[5] || '').trim(),
+      cuenta: cuenta || 'Principal'
     });
   }
 
@@ -870,11 +1215,10 @@ function findRowIndexById_(sheet, targetId) {
   return -1;
 }
 
-function validateMovementInput_(input) {
+function validateMovementInput_(input, cuentas) {
   var tipo = normalizeType_(input.tipo);
-  var categoria = tipo === 'Ingreso'
-    ? normalizeIncomeCategory_(input.categoria)
-    : normalizeExpenseCategory_(input.categoria);
+  var cuenta = normalizeAccountId_(input.cuenta, cuentas) || 'Principal';
+  var moneda = getAccountCurrency_(cuenta, cuentas);
 
   var importe = parsePositiveAmount_(input.importe);
   if (importe === null) {
@@ -886,7 +1230,36 @@ function validateMovementInput_(input) {
     throw new Error('La fecha debe tener formato YYYY-MM-DD.');
   }
 
-  var metodoPago = normalizePaymentMethod_(input.metodo_pago);
+  var categoria;
+  var cuentaDestino = '';
+  var importeDestino = null;
+  var metodoPago = '';
+
+  if (tipo === 'Traspaso') {
+    categoria = 'Traspaso';
+    cuentaDestino = normalizeAccountId_(input.cuenta_destino, cuentas);
+    if (!cuentaDestino) {
+      throw new Error('Selecciona la cartera de destino para el traspaso.');
+    }
+    if (cuentaDestino === cuenta) {
+      throw new Error('La cartera de origen y destino deben ser distintas.');
+    }
+    var monedaDestino = getAccountCurrency_(cuentaDestino, cuentas);
+    if (moneda !== monedaDestino) {
+      importeDestino = parsePositiveAmount_(input.importe_destino);
+      if (importeDestino === null) {
+        throw new Error('Indica el importe recibido en la cartera de destino.');
+      }
+    } else {
+      importeDestino = importe;
+    }
+  } else {
+    categoria = tipo === 'Ingreso'
+      ? normalizeIncomeCategory_(input.categoria)
+      : normalizeExpenseCategory_(input.categoria);
+    metodoPago = normalizePaymentMethod_(input.metodo_pago);
+  }
+
   var nota = String(input.nota || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 140);
   var ticketUrl = String(input.ticket_url || '').trim();
 
@@ -897,13 +1270,44 @@ function validateMovementInput_(input) {
     importe: importe,
     metodo_pago: metodoPago,
     nota: nota,
-    ticket_url: ticketUrl
+    ticket_url: ticketUrl,
+    cuenta: cuenta,
+    cuenta_destino: cuentaDestino,
+    moneda: moneda,
+    importe_destino: importeDestino
   };
 }
 
 function normalizeType_(value) {
-  var v = String(value || '').trim().toLowerCase();
-  return v === 'ingreso' ? 'Ingreso' : 'Gasto';
+  var v = normalizeComparableText_(value);
+  if (v === 'ingreso') return 'Ingreso';
+  if (v === 'traspaso' || v === 'transferencia') return 'Traspaso';
+  return 'Gasto';
+}
+
+function normalizeAccountId_(value, cuentas) {
+  var clean = normalizeComparableText_(value);
+  if (!clean) return '';
+  var list = cuentas && cuentas.length ? cuentas : DEFAULT_ACCOUNTS;
+  for (var i = 0; i < list.length; i++) {
+    if (
+      normalizeComparableText_(list[i].id) === clean ||
+      normalizeComparableText_(list[i].nombre) === clean
+    ) {
+      return list[i].id;
+    }
+  }
+  return '';
+}
+
+function getAccountCurrency_(accountId, cuentas) {
+  var list = cuentas && cuentas.length ? cuentas : DEFAULT_ACCOUNTS;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === accountId) {
+      return list[i].moneda === 'COP' ? 'COP' : 'EUR';
+    }
+  }
+  return normalizeComparableText_(accountId) === 'colombia' ? 'COP' : 'EUR';
 }
 
 function normalizeExpenseCategory_(value) {
@@ -947,6 +1351,17 @@ function normalizeComparableText_(str) {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+function parsePositiveAmountForCurrency_(value, moneda) {
+  if (typeof value === 'number') {
+    return isFinite(value) && value > 0 ? roundTwo_(value) : null;
+  }
+  var s = String(value || '').trim().replace(/\s+/g, '');
+  if (moneda === 'COP' && /^\d{1,3}(\.\d{3})+$/.test(s)) {
+    s = s.replace(/\./g, '');
+  }
+  return parsePositiveAmount_(s);
+}
+
 function parsePositiveAmount_(value) {
   var num = parseNumericValue_(value);
   if (!isFinite(num) || num <= 0) {
@@ -959,7 +1374,12 @@ function parseNumericValue_(value) {
   if (typeof value === 'number') {
     return isFinite(value) ? value : 0;
   }
-  var normalized = String(value || '').trim().replace(/\s+/g, '').replace(',', '.');
+  var normalized = String(value || '').trim().replace(/\s+/g, '');
+  if (/^\d{1,3}(\.\d{3})+,\d+$/.test(normalized)) {
+    normalized = normalized.replace(/\./g, '').replace(',', '.');
+  } else {
+    normalized = normalized.replace(',', '.');
+  }
   var num = parseFloat(normalized);
   return isFinite(num) ? num : 0;
 }

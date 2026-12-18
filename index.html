@@ -224,9 +224,37 @@
     <main class="flex-1 px-4 pt-4 main-bottom-pad space-y-4">
 
       <!-- =================================================================== -->
-      <!-- TAB 1: RESUMEN (DASHBOARD)                                          -->
+      <!-- TAB 1: RESUMEN (DASHBOARD + CARTERAS)                               -->
       <!-- =================================================================== -->
       <section id="view-summary" class="space-y-4">
+        <!-- Tarjeta Mis Carteras (EUR guardado + Colombia aparte + Orden personalizable) -->
+        <div class="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-slate-200/70 dark:border-zinc-800 shadow-ios space-y-3.5">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">Total guardado (€)</p>
+              <p id="wallets-total-eur" class="text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white mt-0.5">0,00 €</p>
+              <p id="wallets-eur-sub" class="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5"></p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="btn-quick-transfer" type="button" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 text-xs font-semibold active:scale-95 transition-transform">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
+                Traspaso
+              </button>
+              <button id="btn-manage-accounts" type="button" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 text-xs font-semibold active:scale-95 transition-transform">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"/></svg>
+                Ordenar
+              </button>
+            </div>
+          </div>
+
+          <div id="wallets-list" class="space-y-2"></div>
+        </div>
+
+        <!-- Selector de cartera para análisis del periodo -->
+        <div class="space-y-1.5">
+          <div id="summary-scope-strip" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+        </div>
+
         <!-- Selector de vista Mensual / Anual y navegación -->
         <div class="bg-white dark:bg-zinc-900 rounded-2xl p-3 border border-slate-200/70 dark:border-zinc-800 shadow-sm space-y-3">
           <div class="flex bg-slate-100 dark:bg-zinc-950 p-1 rounded-2xl">
@@ -247,7 +275,7 @@
         <!-- Tarjeta KPI Balance, Ingresos y Gastos -->
         <div class="bg-white dark:bg-zinc-900 rounded-3xl p-5 border border-slate-200/70 dark:border-zinc-800 shadow-ios space-y-4">
           <div class="text-center">
-            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">Balance del periodo</p>
+            <p id="kpi-period-caption" class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">Balance del periodo (€)</p>
             <p id="kpi-balance" class="text-3xl font-bold tracking-tight tabular-nums mt-1">0,00 €</p>
           </div>
 
@@ -295,7 +323,7 @@
       </section>
 
       <!-- =================================================================== -->
-      <!-- TAB 2: REGISTRO RÁPIDO / EDICIÓN                                    -->
+      <!-- TAB 2: REGISTRO RÁPIDO / TRASPASOS / EDICIÓN                        -->
       <!-- =================================================================== -->
       <section id="view-form" class="hidden space-y-4">
         <div id="edit-banner" class="hidden flex items-center justify-between px-4 py-2.5 rounded-2xl bg-sky-500/12 border border-sky-500/25 text-sky-700 dark:text-sky-300">
@@ -309,34 +337,91 @@
           <div id="frecuentes-strip" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
         </div>
 
+        <!-- Accesos rápidos de traspasos (visible en modo Traspaso) -->
+        <div id="transfer-presets-wrapper" class="hidden space-y-1.5">
+          <p class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500 px-1">Movimientos rápidos</p>
+          <div id="transfer-presets-strip" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+        </div>
+
         <form id="movement-form" class="space-y-4">
-          <!-- Selector Gasto / Ingreso -->
+          <!-- Selector Gasto / Ingreso / Traspaso -->
           <div class="bg-slate-200/70 dark:bg-zinc-900 p-1 rounded-2xl flex gap-1 border border-slate-200/60 dark:border-zinc-800">
             <button id="btn-type-gasto" type="button">Gasto</button>
             <button id="btn-type-ingreso" type="button">Ingreso</button>
+            <button id="btn-type-traspaso" type="button">Traspaso</button>
           </div>
 
-          <!-- Importe -->
-          <div class="bg-white dark:bg-zinc-900 rounded-3xl p-5 border border-slate-200/70 dark:border-zinc-800 shadow-sm text-center">
-            <label for="input-amount" class="block text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-2">
-              Importe
-            </label>
-            <div class="flex items-center justify-center gap-1.5">
-              <input
-                id="input-amount"
-                type="text"
-                inputmode="decimal"
-                autocomplete="off"
-                placeholder="0,00"
-                class="w-44 text-center text-4xl font-bold tabular-nums bg-transparent focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-zinc-700"
-                required
-              >
-              <span class="text-2xl font-bold text-slate-400 dark:text-zinc-500">€</span>
+          <!-- Selector de Cartera (para Gasto / Ingreso) -->
+          <div id="single-account-section" class="space-y-2">
+            <div class="flex items-center justify-between px-1">
+              <p class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">Cartera</p>
+              <span id="single-account-balance-hint" class="text-[11px] font-medium text-slate-500 dark:text-zinc-400"></span>
+            </div>
+            <div id="account-selector-strip" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+          </div>
+
+          <!-- Selectores Origen -> Destino (para Traspaso) -->
+          <div id="transfer-accounts-section" class="hidden bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-slate-200/70 dark:border-zinc-800 shadow-sm space-y-3">
+            <div class="flex items-center gap-2">
+              <div class="flex-1 min-w-0">
+                <label for="transfer-from-select" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-1">Desde (Origen)</label>
+                <select id="transfer-from-select" class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-zinc-800 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none"></select>
+                <p id="transfer-from-balance" class="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 px-0.5 tabular-nums"></p>
+              </div>
+
+              <button id="btn-swap-accounts" type="button" aria-label="Intercambiar cuentas" class="mt-2 w-10 h-10 rounded-full bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 active:scale-90 transition-transform">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
+              </button>
+
+              <div class="flex-1 min-w-0">
+                <label for="transfer-to-select" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-1">Hacia (Destino)</label>
+                <select id="transfer-to-select" class="w-full px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-zinc-800 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none"></select>
+                <p id="transfer-to-balance" class="text-[11px] text-slate-500 dark:text-zinc-400 mt-1 px-0.5 tabular-nums"></p>
+              </div>
             </div>
           </div>
 
-          <!-- Categorías -->
-          <div class="space-y-2">
+          <!-- Importe -->
+          <div class="bg-white dark:bg-zinc-900 rounded-3xl p-5 border border-slate-200/70 dark:border-zinc-800 shadow-sm text-center space-y-3">
+            <div>
+              <label for="input-amount" id="label-input-amount" class="block text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500 mb-2">
+                Importe
+              </label>
+              <div class="flex items-center justify-center gap-1.5">
+                <input
+                  id="input-amount"
+                  type="text"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  placeholder="0,00"
+                  class="w-44 text-center text-4xl font-bold tabular-nums bg-transparent focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-zinc-700"
+                  required
+                >
+                <span id="input-currency-symbol" class="text-2xl font-bold text-slate-400 dark:text-zinc-500">€</span>
+              </div>
+            </div>
+
+            <!-- Importe destino (solo visible en traspasos entre monedas distintas, ej. EUR <-> COP) -->
+            <div id="transfer-dest-amount-box" class="hidden pt-3 border-t border-slate-100 dark:border-zinc-800">
+              <label for="input-dest-amount" class="block text-xs font-semibold uppercase tracking-wider text-indigo-500 dark:text-indigo-400 mb-1.5">
+                Importe recibido en destino
+              </label>
+              <div class="flex items-center justify-center gap-1.5">
+                <input
+                  id="input-dest-amount"
+                  type="text"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  placeholder="0"
+                  class="w-44 text-center text-2xl font-bold tabular-nums bg-transparent focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-zinc-700"
+                >
+                <span id="input-dest-currency-symbol" class="text-lg font-bold text-slate-400 dark:text-zinc-500">COP</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Categorías (oculto en Traspaso) -->
+          <div id="category-section" class="space-y-2">
             <p class="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500 px-1">Categoría</p>
             <div id="category-grid" class="grid grid-cols-3 gap-2"></div>
           </div>
@@ -355,7 +440,7 @@
               >
             </div>
 
-            <div>
+            <div id="payment-methods-section">
               <div class="flex items-center justify-between mb-1.5">
                 <span class="text-xs font-semibold text-slate-500 dark:text-zinc-400">Método de pago</span>
                 <span class="text-[11px] text-slate-400 dark:text-zinc-500">Opcional</span>
@@ -378,8 +463,8 @@
             </div>
           </div>
 
-          <!-- Foto del ticket + Escaneo IA -->
-          <div class="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-slate-200/70 dark:border-zinc-800 shadow-sm space-y-3">
+          <!-- Foto del ticket + Escaneo IA (oculto en Traspaso) -->
+          <div id="ticket-section" class="bg-white dark:bg-zinc-900 rounded-3xl p-4 border border-slate-200/70 dark:border-zinc-800 shadow-sm space-y-3">
             <div class="flex items-center justify-between">
               <span class="text-xs font-semibold text-slate-500 dark:text-zinc-400">Foto del ticket</span>
               <span class="text-[11px] text-slate-400 dark:text-zinc-500">Opcional · Compresión local</span>
@@ -449,7 +534,7 @@
             <input
               id="history-search"
               type="search"
-              placeholder="Buscar comercio, nota o categoría..."
+              placeholder="Buscar comercio, cartera o nota..."
               class="w-full pl-9 pr-8 py-2.5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/70 dark:border-zinc-800 text-sm focus:outline-none"
             >
             <button id="btn-clear-search" type="button" aria-label="Limpiar búsqueda" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200 dark:bg-zinc-700 text-slate-600 dark:text-zinc-200 text-xs flex items-center justify-center">×</button>
@@ -471,6 +556,13 @@
                 <option value="Todos">Todos</option>
                 <option value="Gasto">Gasto</option>
                 <option value="Ingreso">Ingreso</option>
+                <option value="Traspaso">Traspaso</option>
+              </select>
+            </div>
+            <div>
+              <label for="filter-account" class="block text-[11px] font-semibold text-slate-400 dark:text-zinc-500 mb-1">Cartera</label>
+              <select id="filter-account" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-xs font-medium focus:outline-none">
+                <option value="Todas">Todas</option>
               </select>
             </div>
             <div>
@@ -496,7 +588,7 @@
               <label for="filter-from" class="block text-[11px] font-semibold text-slate-400 dark:text-zinc-500 mb-1">Desde</label>
               <input id="filter-from" type="date" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-xs font-medium focus:outline-none">
             </div>
-            <div>
+            <div class="col-span-2">
               <label for="filter-to" class="block text-[11px] font-semibold text-slate-400 dark:text-zinc-500 mb-1">Hasta</label>
               <input id="filter-to" type="date" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-xs font-medium focus:outline-none">
             </div>
@@ -536,6 +628,28 @@
         </button>
       </div>
     </nav>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL DE ORDEN Y SALDOS INICIALES DE CARTERAS                         -->
+  <!-- ===================================================================== -->
+  <div id="modal-accounts" class="hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white dark:bg-zinc-900 rounded-3xl p-5 border border-slate-200/70 dark:border-zinc-800 shadow-2xl space-y-4 safe-bottom max-h-[88vh] flex flex-col">
+      <div class="flex items-center justify-between shrink-0">
+        <div>
+          <h2 class="text-base font-bold">Ordenar carteras y saldos</h2>
+          <p class="text-[11px] text-slate-500 dark:text-zinc-400">Elige el orden de visualización y el saldo inicial de cada cuenta.</p>
+        </div>
+        <button id="btn-close-accounts" type="button" class="w-8 h-8 rounded-full bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-500 dark:text-zinc-300 shrink-0">×</button>
+      </div>
+
+      <div id="accounts-config-list" class="space-y-2.5 overflow-y-auto pr-0.5 flex-1"></div>
+
+      <div class="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-zinc-800 shrink-0">
+        <button id="btn-cancel-accounts" type="button" class="py-3 rounded-xl bg-slate-100 dark:bg-zinc-800 text-xs font-semibold text-slate-700 dark:text-zinc-200">Cancelar</button>
+        <button id="btn-save-accounts" type="button" class="py-3 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-60">Guardar cambios</button>
+      </div>
+    </div>
   </div>
 
   <!-- ===================================================================== -->

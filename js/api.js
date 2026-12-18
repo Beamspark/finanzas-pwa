@@ -5,6 +5,7 @@
 import { demoStore } from './demo.js';
 
 const REQUEST_TIMEOUT_MS = 28000;
+const OCR_TIMEOUT_MS = 45000;
 
 export class ApiClient {
   constructor() {
@@ -23,7 +24,7 @@ export class ApiClient {
     }
   }
 
-  async post(action, payload = {}, overrideUrl = null, overridePin = null) {
+  async post(action, payload = {}, overrideUrl = null, overridePin = null, timeoutMs = REQUEST_TIMEOUT_MS) {
     const targetUrl = overrideUrl || this.backendUrl;
     const targetPin = overridePin !== null ? overridePin : this.pin;
 
@@ -32,7 +33,7 @@ export class ApiClient {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const response = await fetch(targetUrl, {
@@ -89,6 +90,17 @@ export class ApiClient {
     return res;
   }
 
+  async saveAccountsConfig(cuentas) {
+    if (this.demoMode) {
+      return demoStore.saveAccountsConfig(cuentas);
+    }
+    const res = await this.post('saveAccountsConfig', { cuentas });
+    if (!res.ok) {
+      throw new Error(res.error || 'No se pudo guardar la configuración de carteras.');
+    }
+    return res;
+  }
+
   async createMovement(movement, ticketAttachment = null) {
     if (this.demoMode) {
       return demoStore.createMovement(movement, ticketAttachment);
@@ -137,12 +149,19 @@ export class ApiClient {
       return demoStore.scanReceipt();
     }
     try {
-      return await this.post('scanReceipt', { imageBase64, mimeType });
+      return await this.post(
+        'scanReceipt',
+        { imageBase64, mimeType },
+        null,
+        null,
+        OCR_TIMEOUT_MS
+      );
     } catch (err) {
+      const detail = err && err.message ? err.message : 'Error de red';
       return {
         ok: false,
         code: 'NETWORK_ERROR',
-        warning: 'Error de red al escanear el ticket. La foto sigue adjunta; puedes rellenar los datos manualmente.'
+        warning: `No se pudo completar el escaneo (${detail}). La foto sigue adjunta; puedes rellenar los datos manualmente.`
       };
     }
   }

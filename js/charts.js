@@ -6,6 +6,7 @@ import { CATEGORY_STYLES, formatCurrency } from './config.js';
 
 let categoryChartInstance = null;
 let lastChartEntries = [];
+let lastChartCurrency = 'EUR';
 const darkMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
 function getThemeColors() {
@@ -52,13 +53,15 @@ darkMediaQuery.addEventListener('change', () => {
  * Renderiza o actualiza el gráfico donut de gastos por categoría.
  * @param {HTMLCanvasElement} canvas
  * @param {Array<{ categoria: string, total: number, percent: number }>} entries
+ * @param {string} currency
  */
-export function renderCategoryChart(canvas, entries) {
+export function renderCategoryChart(canvas, entries, currency = 'EUR') {
   if (!canvas || typeof window.Chart === 'undefined') {
     return;
   }
 
   lastChartEntries = entries || [];
+  lastChartCurrency = currency || 'EUR';
 
   if (!lastChartEntries.length) {
     if (categoryChartInstance) {
@@ -122,7 +125,7 @@ export function renderCategoryChart(canvas, entries) {
             label(context) {
               const entry = lastChartEntries[context.dataIndex];
               if (!entry) return '';
-              return ` ${formatCurrency(entry.total)} (${entry.percent.toFixed(1)}%)`;
+              return ` ${formatCurrency(entry.total, lastChartCurrency)} (${entry.percent.toFixed(1)}%)`;
             }
           }
         }

@@ -1,12 +1,13 @@
 /**
  * Compresión y redimensionado de fotos de tickets en cliente con HTML5 Canvas.
- * Objetivo: máximo 1200 px en el lado mayor y peso JPEG entre ~150-250 KB.
+ * Optimizado para mantener legibilidad OCR en tickets alargados (~250-350 KB).
  */
 
-const MAX_DIMENSION = 1200;
-const FALLBACK_DIMENSION = 960;
-const TARGET_MAX_BYTES = 250 * 1024;
-const QUALITY_STEPS = [0.84, 0.76, 0.68, 0.60, 0.52];
+const MAX_DIMENSION = 1600;
+const TALL_MAX_DIMENSION = 2200;
+const FALLBACK_DIMENSION = 1280;
+const TARGET_MAX_BYTES = 350 * 1024;
+const QUALITY_STEPS = [0.85, 0.78, 0.70, 0.62, 0.54];
 
 async function loadImageSource(file) {
   if (typeof createImageBitmap === 'function') {
@@ -76,18 +77,21 @@ function estimateBase64Bytes(dataUrl) {
  * @returns {Promise<{ base64: string, dataUrl: string, mimeType: string, sizeKB: number, width: number, height: number }>}
  */
 export async function compressReceiptImage(file) {
-  if (!file || !file.type.startsWith('image/')) {
+  if (!file || (file.type && !file.type.startsWith('image/'))) {
     throw new Error('Selecciona un archivo de imagen válido.');
   }
 
   const loaded = await loadImageSource(file);
 
   try {
+    const aspectRatio = Math.max(loaded.width, loaded.height) / Math.max(1, Math.min(loaded.width, loaded.height));
+    const initialMaxSide = aspectRatio > 1.9 ? TALL_MAX_DIMENSION : MAX_DIMENSION;
+
     let { canvas, width, height } = drawScaledCanvas(
       loaded.source,
       loaded.width,
       loaded.height,
-      MAX_DIMENSION
+      initialMaxSide
     );
 
     let bestDataUrl = '';
@@ -103,7 +107,6 @@ export async function compressReceiptImage(file) {
       }
     }
 
-    // Si aún supera el objetivo con tickets muy densos, reducimos un paso la resolución
     if (bestBytes > TARGET_MAX_BYTES && Math.max(width, height) > FALLBACK_DIMENSION) {
       const smaller = drawScaledCanvas(
         loaded.source,
@@ -115,7 +118,7 @@ export async function compressReceiptImage(file) {
       width = smaller.width;
       height = smaller.height;
 
-      for (const quality of [0.72, 0.62, 0.54]) {
+      for (const quality of [0.74, 0.64, 0.56]) {
         const candidateUrl = canvasToJpegDataUrl(canvas, quality);
         const bytes = estimateBase64Bytes(candidateUrl);
         bestDataUrl = candidateUrl;
